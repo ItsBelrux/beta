@@ -1,0 +1,20 @@
+{
+  "name": "@workspace/lua-obfuscator",
+  "version": "0.1.0",
+  "description": "Luau parser and obfuscator with full Luau support",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "keywords": ["luau", "obfuscator", "parser", "roblox"],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "~5.9.3"
+  }
+}

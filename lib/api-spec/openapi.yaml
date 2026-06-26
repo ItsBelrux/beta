@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Eternal Protection — Lua/Luau Obfuscation Engine API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: obfuscator
+    description: Obfuscator operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,69 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /obfuscate:
+    post:
+      operationId: obfuscateCode
+      tags: [obfuscator]
+      summary: Obfuscate Lua/Luau code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObfuscateRequest"
+      responses:
+        "200":
+          description: Obfuscated code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObfuscateResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /paste:
+    post:
+      operationId: uploadPaste
+      tags: [obfuscator]
+      summary: Upload code to pastes.dev
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasteRequest"
+      responses:
+        "200":
+          description: Paste created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasteResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     HealthStatus:
@@ -33,4 +98,118 @@ components:
           type: string
       required:
         - status
+
+    ObfuscateRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: Lua/Luau source code to obfuscate
+        options:
+          $ref: "#/components/schemas/ObfuscateOptions"
+
+    ObfuscateOptions:
+      type: object
+      properties:
+        noRename:
+          type: boolean
+        noPreserve:
+          type: boolean
+        encodeStrings:
+          type: boolean
+        scramble:
+          type: boolean
+        oneLine:
+          type: boolean
+        vmType:
+          $ref: "#/components/schemas/ObfuscateOptionsVmType"
+        vmLevel:
+          $ref: "#/components/schemas/ObfuscateOptionsVmLevel"
+        passCount:
+          type: integer
+          minimum: 1
+          maximum: 5
+        injectGarbage:
+          type: boolean
+        obfuscateNumbers:
+          type: boolean
+        wrapFunction:
+          type: boolean
+        proxyGlobals:
+          type: boolean
+        antiTamper:
+          type: boolean
+        obfuscateBooleans:
+          type: boolean
+        envIndirection:
+          type: boolean
+        deadCode:
+          type: boolean
+        opaquePreamble:
+          type: boolean
+
+    ObfuscateOptionsVmType:
+      type: string
+      enum: [none, stack, register, double]
+
+    ObfuscateOptionsVmLevel:
+      type: string
+      enum: [debug, normal, maximum]
+
+    ObfuscateResponse:
+      type: object
+      required: [output, stats]
+      properties:
+        output:
+          type: string
+        stats:
+          $ref: "#/components/schemas/ObfuscateStats"
+
+    ObfuscateStats:
+      type: object
+      required: [inputLines, outputLines, inputChars, outputChars, passes, strengthScore]
+      properties:
+        inputLines:
+          type: integer
+        outputLines:
+          type: integer
+        inputChars:
+          type: integer
+        outputChars:
+          type: integer
+        passes:
+          type: integer
+        strengthScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+
+    PasteRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+
+    PasteResponse:
+      type: object
+      required: [pasteUrl, rawUrl, key]
+      properties:
+        pasteUrl:
+          type: string
+        rawUrl:
+          type: string
+        key:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        details:
+          type: array
+          items: {}
 
