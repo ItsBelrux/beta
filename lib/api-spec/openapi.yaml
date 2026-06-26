@@ -1,37 +1,12 @@
-openapi: 3.1.0
+openapi: "3.0.3"
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
-  title: Api
-  version: 0.1.0
-  description: Eternal Protection — Lua/Luau Obfuscation Engine API
-servers:
-  - url: /api
-    description: Base API path
-tags:
-  - name: health
-    description: Health operations
-  - name: obfuscator
-    description: Obfuscator operations
-paths:
-  /healthz:
-    get:
-      operationId: healthCheck
-      tags: [health]
-      summary: Health check
-      description: Returns server health status
-      responses:
-        "200":
-          description: Healthy
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HealthStatus"
+  title: EternalProtectionAPI
+  version: "3.0.0"
 
-  /obfuscate:
+paths:
+  /api/obfuscate:
     post:
       operationId: obfuscateCode
-      tags: [obfuscator]
-      summary: Obfuscate Lua/Luau code
       requestBody:
         required: true
         content:
@@ -46,23 +21,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/ObfuscateResponse"
         "400":
-          description: Bad request
+          description: Invalid input
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
-          description: Server error
+          description: Obfuscation error
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /paste:
+  /api/paste:
     post:
       operationId: uploadPaste
-      tags: [obfuscator]
-      summary: Upload code to pastes.dev
       requestBody:
         required: true
         content:
@@ -71,33 +44,38 @@ paths:
               $ref: "#/components/schemas/PasteRequest"
       responses:
         "200":
-          description: Paste created
+          description: Paste result
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/PasteResponse"
         "400":
-          description: Bad request
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "500":
-          description: Server error
+          description: Invalid input
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/health:
+    get:
+      operationId: getHealth
+      responses:
+        "200":
+          description: Health status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
 components:
   schemas:
-    HealthStatus:
+    HealthResponse:
       type: object
+      required: [status]
       properties:
         status:
           type: string
-      required:
-        - status
+          enum: [ok]
 
     ObfuscateRequest:
       type: object
@@ -112,6 +90,7 @@ components:
     ObfuscateOptions:
       type: object
       properties:
+        # ── Layer 1: Source Preprocessing ──────────────────────────────────
         noRename:
           type: boolean
         noPreserve:
@@ -122,47 +101,201 @@ components:
           type: boolean
         oneLine:
           type: boolean
-        vmType:
-          $ref: "#/components/schemas/ObfuscateOptionsVmType"
-        vmLevel:
-          $ref: "#/components/schemas/ObfuscateOptionsVmLevel"
         passCount:
           type: integer
           minimum: 1
           maximum: 5
-        injectGarbage:
-          type: boolean
-        obfuscateNumbers:
-          type: boolean
-        wrapFunction:
-          type: boolean
-        proxyGlobals:
-          type: boolean
-        antiTamper:
-          type: boolean
-        obfuscateBooleans:
-          type: boolean
-        envIndirection:
-          type: boolean
-        deadCode:
-          type: boolean
-        opaquePreamble:
-          type: boolean
+        vmType:
+          $ref: "#/components/schemas/ObfuscateOptionsVmType"
+        vmLevel:
+          $ref: "#/components/schemas/ObfuscateOptionsVmLevel"
+        # ── Layer 2: String Encryption ─────────────────────────────────────
         stringEncrypt:
           type: boolean
-          description: "Layer 2: XOR+rolling-key stream cipher encryption of all string literals"
+          description: "L2: XOR+rolling-key stream cipher (c=(m+k)%256)"
+        strSplit:
+          type: boolean
+          description: "L2: Split string literals into concatenated substrings"
+        strByteArray:
+          type: boolean
+          description: "L2: Encode strings as string.char(byte, byte, ...) calls"
+        strRotate:
+          type: boolean
+          description: "L2: ROT-N Caesar cipher per-string with N in output"
+        strFeistel:
+          type: boolean
+          description: "L2: 4-round Feistel network block cipher on string bytes"
+        strTable:
+          type: boolean
+          description: "L2: Centralized encrypted string dispatch table (hash → decrypt)"
+        strScramble:
+          type: boolean
+          description: "L2: Reverse bytes + rolling XOR combo cipher"
+        strLfsr:
+          type: boolean
+          description: "L2: LFSR (linear feedback shift register) stream cipher"
+        strDynamic:
+          type: boolean
+          description: "L2: Dynamic string reconstruction from individual byte ops"
+        # ── Layer 3: Control Flow Scrambling ───────────────────────────────
+        obfuscateNumbers:
+          type: boolean
+          description: "L3: MBA number obfuscation - 42 → ((38+4)-0)"
+        obfuscateBooleans:
+          type: boolean
+          description: "L3: Boolean mutation - true → (1==1)"
+        proxyGlobals:
+          type: boolean
+          description: "L3: Alias all globals to obfuscated local names"
+        opaquePredicates:
+          type: boolean
+          description: "L3: Inject always-true opaque math predicates as guard conditions"
+        junkBlocks:
+          type: boolean
+          description: "L3: Inject unreachable dead code blocks (if false then ... end)"
+        doBlockWrap:
+          type: boolean
+          description: "L3: Wrap code segments in do-end scope blocks"
+        reverseLogic:
+          type: boolean
+          description: "L3: Flip simple conditions and swap branches"
+        loopMorpho:
+          type: boolean
+          description: "L3: Transform for loops into state-machine while forms"
+        # ── Layer 4: Super Operators & Code Mutation ───────────────────────
+        injectGarbage:
+          type: boolean
+          description: "L4: String Registry - cache stdlib functions under obfuscated names"
+        opaquePreamble:
+          type: boolean
+          description: "L4: Constant Guards - quadratic math verification preamble"
+        envIndirection:
+          type: boolean
+          description: "L4: Env Indirection - local aliases for all env accesses"
+        wrapFunction:
+          type: boolean
+          description: "L4: IIFE wrapper - script → self-invoking anonymous function"
+        deadCode:
+          type: boolean
+          description: "L4: Dead code injection"
+        antiTamper:
+          type: boolean
+          description: "L4/L8: Anti-tamper math chain verification (3-chain)"
+        deadStoreInsert:
+          type: boolean
+          description: "L4: Inject dead variable assignments that are never read"
+        floatArithmetic:
+          type: boolean
+          description: "L4: Encode integers as float arithmetic (42 → math.floor(42+0.0))"
+        hexLiterals:
+          type: boolean
+          description: "L4: Rewrite decimal integer literals as hex (255 → 0xff)"
+        constHoist:
+          type: boolean
+          description: "L4: Hoist repeated constants to encrypted local upvalues"
+        paramPadding:
+          type: boolean
+          description: "L4: Inject unused fake parameters into function signatures"
+        selfClosureRef:
+          type: boolean
+          description: "L4: Self-referential upvalue injection via nested closures"
+        # ── Layer 5: VM Engine ─────────────────────────────────────────────
+        vmFakeHandlers:
+          type: boolean
+          description: "L5: Inject 15+ unreachable dead opcode handlers into VM dispatch"
+        vmConstXor:
+          type: boolean
+          description: "L5: XOR-encrypt VM-level constants with per-chunk key"
+        vmStackCanary:
+          type: boolean
+          description: "L5: Inject stack canary verification before VM execution loop"
+        vmJunkNops:
+          type: boolean
+          description: "L5: Inject no-op junk sequences between VM handler blocks"
+        vmDispatchObf:
+          type: boolean
+          description: "L5: Obfuscate VM opcode dispatch table with layer of indirection"
+        vmRegPermute:
+          type: boolean
+          description: "L5: Randomly permute virtual register ID assignments"
+        vmByteEncrypt:
+          type: boolean
+          description: "L5: Encrypt VM bytecode array bytes with per-session key"
+        vmPoolSplit:
+          type: boolean
+          description: "L5: Split VM constant pool across multiple sub-tables"
+        vmFakeImports:
+          type: boolean
+          description: "L5: Inject fake require() calls in VM header (always nil)"
+        vmPolyHandler:
+          type: boolean
+          description: "L5: Polymorphic handler variants — handler code mutated per session"
+        # ── Layer 6: Anti-Debug & Anti-Hook Shields ────────────────────────
         antiDebug:
           type: boolean
-          description: "Layer 6: Inject anti-debug shields (debug.sethook trap, stack validation)"
+          description: "L6: Anti-debug shields (debug.sethook trap, getinfo validation)"
         antiHook:
           type: boolean
-          description: "Layer 6: Inject anti-hook detection (metatable hook scan)"
+          description: "L6: Anti-hook detection (metatable __call scan)"
         antiDump:
           type: boolean
-          description: "Layer 6: Inject anti-dump protection (poisons string.dump)"
+          description: "L6: Anti-dump protection (poisons string.dump)"
+        timingDetect:
+          type: boolean
+          description: "L6: Timing anomaly detection via os.clock() comparison"
+        stackDepthCheck:
+          type: boolean
+          description: "L6: Call stack depth verification (detects debugger nesting)"
+        coroutineDetect:
+          type: boolean
+          description: "L6: Coroutine-based debugger detection via coroutine.running()"
+        upvalTrap:
+          type: boolean
+          description: "L6: Inject poisoned upvalue traps in critical function closures"
+        metatrapPoison:
+          type: boolean
+          description: "L6: Set trapping __index/__newindex metatables on critical tables"
+        envIsolate:
+          type: boolean
+          description: "L6: Execute in isolated _ENV sandbox with controlled global access"
+        hookCountLimit:
+          type: boolean
+          description: "L6: Count debug hook invocations, abort if count exceeds threshold"
+        gcPressure:
+          type: boolean
+          description: "L6: Allocate temporary GC pressure to disrupt memory analysis"
+        jitDetect:
+          type: boolean
+          description: "L6: JIT compilation environment detection (LuaJIT vs standard)"
+        memoryGuard:
+          type: boolean
+          description: "L6: Memory layout verification — detect unexpected address space"
+        # ── Layer 7: Watermark & Fingerprinting ────────────────────────────
         watermark:
           type: boolean
-          description: "Layer 7: Embed invisible session fingerprint into output"
+          description: "L7: Embed encrypted session fingerprint as dead bytecode"
+        # ── Layer 8: Anti-Tamper & Integrity ───────────────────────────────
+        integrityCheck:
+          type: boolean
+          description: "L8: Runtime hash verification of key runtime constants"
+        saltedChains:
+          type: boolean
+          description: "L8: Salted anti-tamper chains with per-session random salt"
+        bootVerification:
+          type: boolean
+          description: "L8: Verify complete Lua stdlib integrity at script startup"
+        selfHashCheck:
+          type: boolean
+          description: "L8: Hash own closure upvalues and verify consistency"
+        envSeal:
+          type: boolean
+          description: "L8: Seal critical upvalue slots against external modification"
+        multiChainTamper:
+          type: boolean
+          description: "L8: Extended 8-chain anti-tamper (vs standard 3-chain)"
+        crcVerify:
+          type: boolean
+          description: "L8: CRC-style polynomial hash verification of dispatch constants"
 
     ObfuscateOptionsVmType:
       type: string
@@ -197,8 +330,6 @@ components:
           type: integer
         strengthScore:
           type: integer
-          minimum: 0
-          maximum: 100
 
     PasteRequest:
       type: object
@@ -226,5 +357,5 @@ components:
           type: string
         details:
           type: array
-          items: {}
-
+          items:
+            type: object
