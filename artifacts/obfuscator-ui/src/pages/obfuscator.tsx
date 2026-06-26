@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { 
   Copy, Download, Upload, TerminalSquare, Settings2, Play, AlertCircle, 
-  FileCode2, ExternalLink, Trash2, Check, X, Shield, Cpu, Gauge, Zap
+  FileCode2, ExternalLink, Trash2, Check, X, Shield, Cpu, Gauge, Zap,
+  Bug, Fingerprint, Lock
 } from "lucide-react";
 import { useObfuscateCode, useUploadPaste } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,14 @@ export default function ObfuscatorPage() {
   const [envIndirection, setEnvIndirection] = useState<boolean>(false);
   const [deadCode, setDeadCode] = useState<boolean>(false);
   const [opaquePreamble, setOpaquePreamble] = useState<boolean>(false);
+  // Layer 2 — String Encryption
+  const [stringEncrypt, setStringEncrypt] = useState<boolean>(false);
+  // Layer 6 — Anti-Debug Shields
+  const [antiDebug, setAntiDebug] = useState<boolean>(false);
+  const [antiHook, setAntiHook] = useState<boolean>(false);
+  const [antiDump, setAntiDump] = useState<boolean>(false);
+  // Layer 7 — Watermark
+  const [watermark, setWatermark] = useState<boolean>(false);
 
   // Options state - VM
   const [vmType, setVmType] = useState<ObfuscateOptionsVmType>("none");
@@ -58,79 +67,52 @@ export default function ObfuscatorPage() {
   const obfuscateMutation = useObfuscateCode();
   const pasteMutation = useUploadPaste();
 
+  const resetAll = (extras?: Partial<{
+    vmT: ObfuscateOptionsVmType; vmL: ObfuscateOptionsVmLevel; passes: number;
+    rename: boolean; preserve: boolean; enc: boolean; scr: boolean; oneline: boolean;
+    junk: boolean; nums: boolean; bools: boolean; wrap: boolean; proxy: boolean;
+    tamper: boolean; env: boolean; dead: boolean; opaque: boolean;
+    strEnc: boolean; dbg: boolean; hook: boolean; dump: boolean; wm: boolean;
+  }>) => {
+    const d = { vmT: "none" as ObfuscateOptionsVmType, vmL: "normal" as ObfuscateOptionsVmLevel,
+      passes: 1, rename: true, preserve: true, enc: false, scr: false, oneline: false,
+      junk: false, nums: false, bools: false, wrap: false, proxy: false, tamper: false,
+      env: false, dead: false, opaque: false, strEnc: false, dbg: false, hook: false,
+      dump: false, wm: false, ...extras };
+    setPassCount(d.passes); setRenameLocals(d.rename); setPreserveGlobals(d.preserve);
+    setEncodeStrings(d.enc); setScrambleControlFlow(d.scr); setOneLineOutput(d.oneline);
+    setVmType(d.vmT); setVmLevel(d.vmL);
+    setInjectGarbage(d.junk); setObfuscateNumbers(d.nums); setObfuscateBooleans(d.bools);
+    setWrapFunction(d.wrap); setProxyGlobals(d.proxy); setAntiTamper(d.tamper);
+    setEnvIndirection(d.env); setDeadCode(d.dead); setOpaquePreamble(d.opaque);
+    setStringEncrypt(d.strEnc); setAntiDebug(d.dbg); setAntiHook(d.hook);
+    setAntiDump(d.dump); setWatermark(d.wm);
+  };
+
   const handleApplyPreset = (preset: Preset) => {
     setActivePreset(preset);
     if (preset === "quick") {
-      setPassCount(1);
-      setRenameLocals(true);
-      setPreserveGlobals(true);
-      setEncodeStrings(false);
-      setScrambleControlFlow(false);
-      setInjectGarbage(false);
-      setProxyGlobals(false);
-      setVmType("none");
-      setObfuscateNumbers(false);
-      setObfuscateBooleans(false);
-      setWrapFunction(false);
-      setAntiTamper(false);
-      setEnvIndirection(false);
-      setDeadCode(false);
-      setOpaquePreamble(false);
+      resetAll({ rename: true, preserve: true });
     } else if (preset === "standard") {
-      setPassCount(2);
-      setRenameLocals(true);
-      setPreserveGlobals(true);
-      setEncodeStrings(true);
-      setScrambleControlFlow(true);
-      setInjectGarbage(true);
-      setProxyGlobals(true);
-      setVmType("stack");
-      setVmLevel("normal");
-      setObfuscateNumbers(true);
-      setObfuscateBooleans(false);
-      setWrapFunction(true);
-      setAntiTamper(false);
-      setEnvIndirection(true);
-      setDeadCode(true);
-      setOpaquePreamble(false);
+      resetAll({
+        passes: 2, vmT: "stack", vmL: "normal",
+        enc: true, scr: true, junk: true, proxy: true,
+        nums: true, wrap: true, env: true, dead: true,
+        strEnc: true,
+      });
     } else if (preset === "maximum") {
-      setPassCount(5);
-      setRenameLocals(true);
-      setPreserveGlobals(true);
-      setEncodeStrings(true);
-      setScrambleControlFlow(true);
-      setInjectGarbage(true);
-      setProxyGlobals(true);
-      setVmType("register");
-      setVmLevel("maximum");
-      setObfuscateNumbers(true);
-      setObfuscateBooleans(true);
-      setWrapFunction(true);
-      setAntiTamper(true);
-      setEnvIndirection(true);
-      setDeadCode(true);
-      setOpaquePreamble(true);
+      resetAll({
+        passes: 5, vmT: "register", vmL: "maximum",
+        enc: true, scr: true, junk: true, proxy: true, nums: true, bools: true,
+        wrap: true, tamper: true, env: true, dead: true, opaque: true,
+        strEnc: true, dbg: true, hook: true, dump: true, wm: true,
+      });
     } else if (preset === "ultra") {
-      // ULTRA: Double VM pipeline — Stack VM → all transforms → Register VM
-      // Phase 1 (user code → Stack VM): 3 passes encode+scramble
-      // Phase 2 (Stack VM Lua → Register VM): 1 pass encode+scramble
-      // Total: fully bytecoded double-layer VM protection
-      setPassCount(3);
-      setRenameLocals(true);
-      setPreserveGlobals(true);
-      setEncodeStrings(true);
-      setScrambleControlFlow(true);
-      setInjectGarbage(false);   // ignored in double VM track
-      setProxyGlobals(false);    // ignored in double VM track
-      setVmType("double");
-      setVmLevel("maximum");
-      setObfuscateNumbers(false); // ignored in double VM track
-      setObfuscateBooleans(false);
-      setWrapFunction(false);
-      setAntiTamper(false);
-      setEnvIndirection(false);
-      setDeadCode(false);
-      setOpaquePreamble(false);
+      resetAll({
+        passes: 3, vmT: "double", vmL: "maximum",
+        enc: true, scr: true,
+        strEnc: true, dbg: true, hook: true, dump: true, wm: true,
+      });
     }
   };
 
@@ -171,6 +153,11 @@ export default function ObfuscatorPage() {
             envIndirection,
             deadCode,
             opaquePreamble,
+            stringEncrypt,
+            antiDebug,
+            antiHook,
+            antiDump,
+            watermark,
           }
         }
       },
@@ -189,10 +176,11 @@ export default function ObfuscatorPage() {
       }
     );
   }, [
-    code, renameLocals, preserveGlobals, encodeStrings, scrambleControlFlow, 
-    oneLineOutput, vmType, vmLevel, passCount, injectGarbage, obfuscateNumbers, 
+    code, renameLocals, preserveGlobals, encodeStrings, scrambleControlFlow,
+    oneLineOutput, vmType, vmLevel, passCount, injectGarbage, obfuscateNumbers,
     obfuscateBooleans, wrapFunction, proxyGlobals, antiTamper, envIndirection,
-    deadCode, opaquePreamble, obfuscateMutation, toast
+    deadCode, opaquePreamble, stringEncrypt, antiDebug, antiHook, antiDump,
+    watermark, obfuscateMutation, toast
   ]);
 
   // Keyboard Shortcut
@@ -441,88 +429,125 @@ export default function ObfuscatorPage() {
             </div>
           </div>
 
-          <div className="p-6 space-y-8 pb-12">
-            {/* Core Obfuscation */}
-            <div className="space-y-4">
-              <h3 className="text-xs font-mono text-primary/80 uppercase tracking-widest border-b border-border/50 pb-2 mb-4">Core Obfuscation</h3>
-              
-              <div className="flex items-center justify-between group">
-                <div className="space-y-0.5">
-                  <Label htmlFor="rename-locals" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Rename Locals</Label>
-                </div>
-                <Switch id="rename-locals" checked={renameLocals} onCheckedChange={(val) => { setRenameLocals(val); markCustom(); }} data-testid="switch-rename" />
-              </div>
+          <div className="p-4 space-y-6 pb-12">
 
-              <div className="flex items-center justify-between group">
-                <div className="space-y-0.5">
-                  <Label htmlFor="preserve-globals" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Preserve Globals</Label>
-                </div>
-                <Switch id="preserve-globals" checked={preserveGlobals} onCheckedChange={(val) => { setPreserveGlobals(val); markCustom(); }} data-testid="switch-preserve" />
-              </div>
-
-              <div className="flex items-center justify-between group">
-                <div className="space-y-0.5">
-                  <Label htmlFor="encode-strings" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Encode Strings</Label>
-                </div>
-                <Switch id="encode-strings" checked={encodeStrings} onCheckedChange={(val) => { setEncodeStrings(val); markCustom(); }} data-testid="switch-encode" />
-              </div>
-
-              <div className="flex items-center justify-between group">
-                <div className="space-y-0.5">
-                  <Label htmlFor="scramble-cf" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Scramble Control Flow</Label>
-                </div>
-                <Switch id="scramble-cf" checked={scrambleControlFlow} onCheckedChange={(val) => { setScrambleControlFlow(val); markCustom(); }} data-testid="switch-scramble" />
-              </div>
-              
-              <div className="flex items-center justify-between group">
-                <div className="space-y-0.5">
-                  <Label htmlFor="oneline" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Minify Output</Label>
-                </div>
-                <Switch id="oneline" checked={oneLineOutput} onCheckedChange={(val) => { setOneLineOutput(val); markCustom(); }} data-testid="switch-minify" />
+            {/* Layer badge helper */}
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 1: Source Preprocessing (always active)  */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-primary/10 text-primary border border-primary/20 rounded px-1 font-bold text-[9px]">L1</span>
+                Source Preprocessing
+              </h3>
+              <div className="flex flex-col gap-1.5">
+                {[
+                  { id: "rename-locals", label: "Rename Locals", val: renameLocals, set: setRenameLocals, testId: "switch-rename" },
+                  { id: "preserve-globals", label: "Preserve Globals", val: preserveGlobals, set: setPreserveGlobals, testId: "switch-preserve" },
+                  { id: "encode-strings", label: "AST String Encoding", val: encodeStrings, set: setEncodeStrings, testId: "switch-encode" },
+                  { id: "scramble-cf", label: "AST Control Flow", val: scrambleControlFlow, set: setScrambleControlFlow, testId: "switch-scramble" },
+                  { id: "oneline", label: "Minify Output", val: oneLineOutput, set: setOneLineOutput, testId: "switch-minify" },
+                ].map(({ id, label, val, set, testId }) => (
+                  <div key={id} className="flex items-center justify-between group">
+                    <Label htmlFor={id} className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">{label}</Label>
+                    <Switch id={id} checked={val} onCheckedChange={(v) => { set(v); markCustom(); }} data-testid={testId} />
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* Advanced Protection */}
-            <div className="space-y-4">
-              <h3 className="text-xs font-mono text-primary/80 uppercase tracking-widest border-b border-border/50 pb-2 mb-4 flex items-center gap-1">
-                <Shield size={14} /> Advanced Protection
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 2: Multi-Layer String Encryption          */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-primary/10 text-primary border border-primary/20 rounded px-1 font-bold text-[9px]">L2</span>
+                String Encryption
               </h3>
+              <div className="space-y-3">
+                <div className="flex flex-col gap-1 group">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="str-encrypt" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">XOR Stream Cipher</Label>
+                    <Switch id="str-encrypt" checked={stringEncrypt} onCheckedChange={(v) => { setStringEncrypt(v); markCustom(); }} data-testid="switch-str-encrypt" />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-tight">Rolling-key cipher: c=(m+k)%256, k=(k×37+83)%256. Lua 5.1 compat.</p>
+                </div>
+              </div>
+            </div>
 
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 3: Control Flow Scrambling                */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-primary/10 text-primary border border-primary/20 rounded px-1 font-bold text-[9px]">L3</span>
+                Control Flow Scrambling
+              </h3>
               {vmType !== "none" && (
-                <div className="rounded border border-yellow-500/30 bg-yellow-500/5 px-3 py-2 text-[10px] font-mono text-yellow-400/80 leading-snug">
-                  ⚠ VM aktif — aşağıdaki seçenekler yalnızca VM kapalıyken geçerlidir. VM kendi şifreleme ve koruma katmanlarını uygular.
+                <div className="rounded border border-yellow-500/30 bg-yellow-500/5 px-2.5 py-1.5 text-[10px] font-mono text-yellow-400/80 leading-snug">
+                  ⚠ VM aktif — L3 yalnızca VM kapalıyken geçerli
                 </div>
               )}
-              
-              {[
-                { id: "obfuscate-numbers", label: "Number Obfuscation", desc: "42 → ((38 + 4) - 0) gibi çok-adımlı aritmetik zincirler", val: obfuscateNumbers, set: setObfuscateNumbers, testId: "switch-numbers" },
-                { id: "obfuscate-booleans", label: "Boolean Obfuscation", desc: "true → (1==1), false → (0~=0), not true vb.", val: obfuscateBooleans, set: setObfuscateBooleans, testId: "switch-booleans" },
-                { id: "proxy-globals", label: "Proxy Globals", desc: "print/type/pairs → local _epg_xxx = print şeklinde alias", val: proxyGlobals, set: setProxyGlobals, testId: "switch-proxy" },
-                { id: "env-indirection", label: "Env Indirection", desc: "pcall/tostring/type başvuruları local değişkene alınır", val: envIndirection, set: setEnvIndirection, testId: "switch-env" },
-                { id: "inject-garbage", label: "String Registry", desc: "stdlib fonksiyonları obfuscated local isimlerle önbelleğe alınır", val: injectGarbage, set: setInjectGarbage, testId: "switch-junk" },
-                { id: "opaque-preamble", label: "Constant Guards", desc: "k²-k=k(k-1) gibi matematiksel doğrulanmış guard zincirleri", val: opaquePreamble, set: setOpaquePreamble, testId: "switch-opaque" },
-                { id: "anti-tamper", label: "Anti-Tamper (3 Chain)", desc: "3 bağımsız math check — değiştirilirse sonsuz döngü tuzağı", val: antiTamper, set: setAntiTamper, testId: "switch-tamper" },
-                { id: "wrap-function", label: "IIFE Wrapper", desc: "Script → anonim fonksiyon. Module `return` otomatik korunur", val: wrapFunction, set: setWrapFunction, testId: "switch-wrap" },
-                { id: "dead-code", label: "Dead Code", desc: "Anti-tamper ile birleşik — pasif, ek overhead yok", val: deadCode, set: setDeadCode, testId: "switch-deadcode" },
-              ].map(({ id, label, desc, val, set, testId }) => (
-                <div key={id} className={`flex flex-col gap-1 group transition-opacity ${vmType !== "none" ? "opacity-40 pointer-events-none" : ""}`}>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor={id} className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">{label}</Label>
-                    <Switch id={id} checked={val} onCheckedChange={(v) => { set(v); markCustom(); }} data-testid={testId} disabled={vmType !== "none"} />
+              <div className="space-y-2.5">
+                {[
+                  { id: "obfuscate-numbers", label: "Number MBA", desc: "42 → ((38+4)-0) mixed boolean arithmetic", val: obfuscateNumbers, set: setObfuscateNumbers, testId: "switch-numbers" },
+                  { id: "obfuscate-booleans", label: "Boolean Mutation", desc: "true → (1==1), false → (0~=0), not true…", val: obfuscateBooleans, set: setObfuscateBooleans, testId: "switch-booleans" },
+                  { id: "proxy-globals", label: "Proxy Globals", desc: "print/type/pairs → _epg_xxx aliased locals", val: proxyGlobals, set: setProxyGlobals, testId: "switch-proxy" },
+                ].map(({ id, label, desc, val, set, testId }) => (
+                  <div key={id} className={`flex flex-col gap-0.5 group ${vmType !== "none" ? "opacity-40 pointer-events-none" : ""}`}>
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor={id} className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">{label}</Label>
+                      <Switch id={id} checked={val} onCheckedChange={(v) => { set(v); markCustom(); }} data-testid={testId} disabled={vmType !== "none"} />
+                    </div>
+                    <p className="text-[10px] text-muted-foreground leading-tight">{desc}</p>
                   </div>
-                  <p className="text-[10px] text-muted-foreground leading-tight">{desc}</p>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
 
-            {/* Virtual Machine */}
-            <div className="space-y-4">
-              <h3 className="text-xs font-mono text-primary/80 uppercase tracking-widest border-b border-border/50 pb-2 mb-4 flex items-center gap-1">
-                <Cpu size={14} /> VM Protection
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 4: Preamble Guards & Super Operators      */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-primary/10 text-primary border border-primary/20 rounded px-1 font-bold text-[9px]">L4</span>
+                Super Operators &amp; Guards
+              </h3>
+              {vmType !== "none" && (
+                <div className="rounded border border-yellow-500/30 bg-yellow-500/5 px-2.5 py-1.5 text-[10px] font-mono text-yellow-400/80 leading-snug">
+                  ⚠ VM aktif — L4 yalnızca VM kapalıyken geçerli
+                </div>
+              )}
+              <div className="space-y-2.5">
+                {[
+                  { id: "inject-garbage", label: "String Registry", desc: "stdlib'ler obfuscated local isimlere alınır", val: injectGarbage, set: setInjectGarbage, testId: "switch-junk" },
+                  { id: "opaque-preamble", label: "Constant Guards", desc: "k²-k=k(k-1) matematiksel guard zincirleri", val: opaquePreamble, set: setOpaquePreamble, testId: "switch-opaque" },
+                  { id: "env-indirection", label: "Env Indirection", desc: "pcall/type/tostring başvuruları local'e alınır", val: envIndirection, set: setEnvIndirection, testId: "switch-env" },
+                  { id: "wrap-function", label: "IIFE Wrapper", desc: "Script → anonim self-invoking function", val: wrapFunction, set: setWrapFunction, testId: "switch-wrap" },
+                  { id: "dead-code", label: "Dead Code Injection", desc: "Pasif dead branch'ler — overhead yok", val: deadCode, set: setDeadCode, testId: "switch-deadcode" },
+                ].map(({ id, label, desc, val, set, testId }) => (
+                  <div key={id} className={`flex flex-col gap-0.5 group ${vmType !== "none" ? "opacity-40 pointer-events-none" : ""}`}>
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor={id} className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">{label}</Label>
+                      <Switch id={id} checked={val} onCheckedChange={(v) => { set(v); markCustom(); }} data-testid={testId} disabled={vmType !== "none"} />
+                    </div>
+                    <p className="text-[10px] text-muted-foreground leading-tight">{desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 5: VM Engine                             */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-3">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-primary/10 text-primary border border-primary/20 rounded px-1 font-bold text-[9px]">L5</span>
+                <Cpu size={12} /> VM Engine
               </h3>
               
               <div className="space-y-2">
-                <Label className="text-sm">VM Type</Label>
+                <Label className="text-xs text-muted-foreground">VM Type</Label>
                 <Select value={vmType} onValueChange={(val: ObfuscateOptionsVmType) => { setVmType(val); markCustom(); }} data-testid="select-vm">
                   <SelectTrigger className="font-mono text-xs bg-background">
                     <SelectValue placeholder="Select VM type" />
@@ -568,6 +593,83 @@ export default function ObfuscatorPage() {
                 />
               </div>
             </div>
+
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 6: Anti-Debug & Anti-Hook Shields         */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-red-500/20 text-red-400 border border-red-500/30 rounded px-1 font-bold text-[9px]">L6</span>
+                <Bug size={12} className="text-red-400" /> Anti-Debug Shields
+              </h3>
+              <div className="space-y-2.5">
+                <div className="flex flex-col gap-0.5 group">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="anti-debug" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Anti-Debug</Label>
+                    <Switch id="anti-debug" checked={antiDebug} onCheckedChange={(v) => { setAntiDebug(v); markCustom(); }} data-testid="switch-anti-debug" />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-tight">debug.sethook trap + getinfo validation + pcall integrity</p>
+                </div>
+                <div className="flex flex-col gap-0.5 group">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="anti-hook" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Anti-Hook</Label>
+                    <Switch id="anti-hook" checked={antiHook} onCheckedChange={(v) => { setAntiHook(v); markCustom(); }} data-testid="switch-anti-hook" />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-tight">Metatable __call hook detection on tostring/pairs/type/rawget</p>
+                </div>
+                <div className="flex flex-col gap-0.5 group">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="anti-dump" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Anti-Dump</Label>
+                    <Switch id="anti-dump" checked={antiDump} onCheckedChange={(v) => { setAntiDump(v); markCustom(); }} data-testid="switch-anti-dump" />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-tight">Poisons string.dump + loadstring sanity validation</p>
+                </div>
+              </div>
+            </div>
+
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 7: Watermark & Fingerprinting             */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded px-1 font-bold text-[9px]">L7</span>
+                <Fingerprint size={12} className="text-blue-400" /> Watermark
+              </h3>
+              <div className="flex flex-col gap-0.5 group">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="watermark" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Session Fingerprint</Label>
+                  <Switch id="watermark" checked={watermark} onCheckedChange={(v) => { setWatermark(v); markCustom(); }} data-testid="switch-watermark" />
+                </div>
+                <p className="text-[10px] text-muted-foreground leading-tight">Invisible session ID embedded as dead bytecode — survives decompilation</p>
+              </div>
+            </div>
+
+            {/* ─────────────────────────────────────────────── */}
+            {/* LAYER 8: Anti-Tamper & Integrity Checks         */}
+            {/* ─────────────────────────────────────────────── */}
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-mono text-primary/60 uppercase tracking-widest flex items-center gap-2 pb-1 border-b border-border/30">
+                <span className="bg-orange-500/20 text-orange-400 border border-orange-500/30 rounded px-1 font-bold text-[9px]">L8</span>
+                <Lock size={12} className="text-orange-400" /> Anti-Tamper
+              </h3>
+              <div className="space-y-2.5">
+                <div className="flex flex-col gap-0.5 group">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="anti-tamper" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Math Chain Verification</Label>
+                    <Switch id="anti-tamper" checked={antiTamper} onCheckedChange={(v) => { setAntiTamper(v); markCustom(); }} data-testid="switch-tamper" />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-tight">3 independent quadratic chains + env integrity + self-referential sentinel</p>
+                </div>
+                <div className="flex flex-col gap-0.5 group">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="dead-code" className="text-sm font-medium group-hover:text-primary transition-colors cursor-pointer">Dead Code Branches</Label>
+                    <Switch id="dead-code" checked={deadCode} onCheckedChange={(v) => { setDeadCode(v); markCustom(); }} data-testid="switch-deadcode" />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-tight">Unreachable branches that confuse static analysis</p>
+                </div>
+              </div>
+            </div>
+
           </div>
         </aside>
 

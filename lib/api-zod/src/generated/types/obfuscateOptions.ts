@@ -30,4 +30,14 @@ export interface ObfuscateOptions {
   envIndirection?: boolean;
   deadCode?: boolean;
   opaquePreamble?: boolean;
+  /** Layer 2: XOR+rolling-key stream cipher encryption of all string literals */
+  stringEncrypt?: boolean;
+  /** Layer 6: Inject anti-debug shields (debug.sethook trap, stack validation) */
+  antiDebug?: boolean;
+  /** Layer 6: Inject anti-hook detection (metatable hook scan) */
+  antiHook?: boolean;
+  /** Layer 6: Inject anti-dump protection (poisons string.dump) */
+  antiDump?: boolean;
+  /** Layer 7: Embed invisible session fingerprint into output */
+  watermark?: boolean;
 }

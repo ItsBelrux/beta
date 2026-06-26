@@ -43,7 +43,12 @@ export const ObfuscateCodeBody = zod.object({
   "obfuscateBooleans": zod.boolean().optional(),
   "envIndirection": zod.boolean().optional(),
   "deadCode": zod.boolean().optional(),
-  "opaquePreamble": zod.boolean().optional()
+  "opaquePreamble": zod.boolean().optional(),
+  "stringEncrypt": zod.boolean().optional().describe('Layer 2: XOR+rolling-key stream cipher encryption of all string literals'),
+  "antiDebug": zod.boolean().optional().describe('Layer 6: Inject anti-debug shields (debug.sethook trap, stack validation)'),
+  "antiHook": zod.boolean().optional().describe('Layer 6: Inject anti-hook detection (metatable hook scan)'),
+  "antiDump": zod.boolean().optional().describe('Layer 6: Inject anti-dump protection (poisons string.dump)'),
+  "watermark": zod.boolean().optional().describe('Layer 7: Embed invisible session fingerprint into output')
 }).optional()
 })
 

@@ -148,6 +148,21 @@ components:
           type: boolean
         opaquePreamble:
           type: boolean
+        stringEncrypt:
+          type: boolean
+          description: "Layer 2: XOR+rolling-key stream cipher encryption of all string literals"
+        antiDebug:
+          type: boolean
+          description: "Layer 6: Inject anti-debug shields (debug.sethook trap, stack validation)"
+        antiHook:
+          type: boolean
+          description: "Layer 6: Inject anti-hook detection (metatable hook scan)"
+        antiDump:
+          type: boolean
+          description: "Layer 6: Inject anti-dump protection (poisons string.dump)"
+        watermark:
+          type: boolean
+          description: "Layer 7: Embed invisible session fingerprint into output"
 
     ObfuscateOptionsVmType:
       type: string

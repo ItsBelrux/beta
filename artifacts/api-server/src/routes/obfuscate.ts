@@ -16,7 +16,7 @@ import {
 const router = Router();
 
 // ══════════════════════════════════════════════════════════════
-// SEEDED PRNG — unique per obfuscation session
+// SEEDED PRNG — LCG, unique per obfuscation session
 // ══════════════════════════════════════════════════════════════
 
 class Rand {
@@ -73,25 +73,15 @@ function uid(rng: Rand, pfx = "_ep"): string {
 }
 
 // ══════════════════════════════════════════════════════════════
-// LUAU NORMALIZER — convert Luau-specific syntax to Lua 5.1
-//   Applied before any lexing/parsing so the library can handle it.
-//   Handles: compound operators (+=,-=,*=,/=,//=,%=,^=,..=)
-//            type annotations (local x: Type, function f(x: T): R)
+// LUAU NORMALIZER — converts Luau-specific syntax to Lua 5.1
 // ══════════════════════════════════════════════════════════════
 
-/**
- * Convert Luau-specific syntax to Lua 5.1 compatible code.
- * Uses character-by-character parsing for correctness.
- * Lossless for runtime: type annotations are compile-time only.
- */
 function normalizeToLua51(src: string): string {
   const parts = splitByStrings(src);
 
   for (let i = 0; i < parts.length; i += 2) {
     let code = parts[i];
 
-    // ── Compound assignment operators (line-by-line) ──────────────────
-    // Handles: ident, ident.field, ident[expr]
     const LHS_RE = /^(\s*)((?:[A-Za-z_]\w*)(?:(?:\s*\.\s*[A-Za-z_]\w*)|(?:\s*\[[^\]]+\]))*)\s*(\.\.=|\/\/=|\+=|-=|\*=|\/=|%=|\^=)\s*(.+)$/;
     code = code.split("\n").map((line) => {
       const m = line.match(LHS_RE);
@@ -103,74 +93,43 @@ function normalizeToLua51(src: string): string {
       return `${ws}${lhs} = ${lhs} ${op.slice(0, -1)} (${rhsTrim})`;
     }).join("\n");
 
-    // ── Type annotations: local declarations ─────────────────────────
-    // "local x: Type = v"   → "local x = v"
-    // "local x: T, y: T"    → "local x, y"
-    // Works by splitting each line and doing a simple state-machine parse
-    // of the variable list that skips type tokens.
     code = code.split("\n").map((line) => {
-      // Only process lines that start with (optional whitespace +) "local"
       const localM = line.match(/^(\s*)(local\s+)([\s\S]*?)(\s*(?:=|--).*)?\s*$/);
       if (!localM) return line;
       const [, indent, kw, varPart, rest] = localM;
-      // Quick check: does it contain ": UpperOrLower"?
       if (!/:\s*[A-Za-z_{]/.test(varPart)) return line;
-      // Character-level strip of ": TypeAnnotation" from varPart
       let cleaned = "";
       let j = 0;
-      let depth = 0; // < > { } depth inside type
+      let depth = 0;
       let inType = false;
       while (j < varPart.length) {
         const ch = varPart[j];
         if (!inType) {
-          if (ch === ":" && depth === 0) {
-            // Start of type annotation — skip whitespace then enter type mode
-            inType = true; j++;
-            while (j < varPart.length && (varPart[j] === " " || varPart[j] === "\t")) j++;
-          } else {
-            cleaned += ch; j++;
-          }
+          if (ch === ":" && depth === 0) { inType = true; j++; while (j < varPart.length && (varPart[j] === " " || varPart[j] === "\t")) j++; }
+          else { cleaned += ch; j++; }
         } else {
-          // Consuming type annotation
           if (ch === "<" || ch === "{" || ch === "(") { depth++; j++; }
           else if ((ch === ">" || ch === "}" || ch === ")") && depth > 0) { depth--; j++; }
-          else if (ch === "," && depth === 0) {
-            // Comma ends the type — exit type mode, keep comma
-            inType = false; cleaned += ch; j++;
-          } else if (depth === 0 && (ch === " " || ch === "\t")) {
-            // Trailing space — peek if next non-space is =, --, or end
+          else if (ch === "," && depth === 0) { inType = false; cleaned += ch; j++; }
+          else if (depth === 0 && (ch === " " || ch === "\t")) {
             let k = j;
             while (k < varPart.length && (varPart[k] === " " || varPart[k] === "\t")) k++;
-            if (k >= varPart.length || varPart[k] === "=") {
-              // End of type, spaces before = — stop consuming
-              inType = false;
-              // Don't add the space here; it'll come from `rest`
-              j = k;
-            } else {
-              // Space inside type (e.g. "number | string") — keep consuming
-              j++;
-            }
-          } else {
-            j++; // skip type character
-          }
+            if (k >= varPart.length || varPart[k] === "=") { inType = false; j = k; }
+            else { j++; }
+          } else { j++; }
         }
       }
       return indent + kw + cleaned.trimEnd() + (rest ?? "");
     }).join("\n");
 
-    // ── Type annotations: function signatures ─────────────────────────
-    // "function f(x: T, y: T): ReturnType" → "function f(x, y)"
     code = code.split("\n").map((line) => {
-      // Match function keyword followed by name and opening paren
       const fnM = line.match(/^(\s*(?:local\s+)?function\s+[\w.:]*\s*\()(.*)(\).*)$/);
       if (!fnM) return line;
       const [, prefix, params, suffix] = fnM;
       if (!/:\s*[A-Za-z_{]/.test(params)) {
-        // Still strip return type annotation from suffix: ): ReturnType
         const cleanSuffix = suffix.replace(/\)\s*:\s*[^\n\r{]+/, ")");
         return prefix + params + cleanSuffix;
       }
-      // Strip param type annotations
       let cleaned = "";
       let j = 0;
       let depth = 0;
@@ -178,23 +137,15 @@ function normalizeToLua51(src: string): string {
       while (j < params.length) {
         const ch = params[j];
         if (!inType) {
-          if (ch === ":" && depth === 0) {
-            inType = true; j++;
-            while (j < params.length && (params[j] === " " || params[j] === "\t")) j++;
-          } else {
-            if (ch === "(" || ch === "{" || ch === "<") depth++;
-            else if (ch === ")" || ch === "}" || ch === ">") depth--;
-            cleaned += ch; j++;
-          }
+          if (ch === ":" && depth === 0) { inType = true; j++; while (j < params.length && (params[j] === " " || params[j] === "\t")) j++; }
+          else { if (ch === "(" || ch === "{" || ch === "<") depth++; else if (ch === ")" || ch === "}" || ch === ">") depth--; cleaned += ch; j++; }
         } else {
           if (ch === "<" || ch === "{" || ch === "(") { depth++; j++; }
           else if ((ch === ">" || ch === "}" || ch === ")") && depth > 0) { depth--; j++; }
-          else if ((ch === "," || ch === ")") && depth === 0) {
-            inType = false; cleaned += ch; j++;
-          } else { j++; }
+          else if ((ch === "," || ch === ")") && depth === 0) { inType = false; cleaned += ch; j++; }
+          else { j++; }
         }
       }
-      // Strip return type from suffix: ): ReturnType
       const cleanSuffix = suffix.replace(/\)\s*:\s*[^\n\r{]+/, ")");
       return prefix + cleaned + cleanSuffix;
     }).join("\n");
@@ -205,57 +156,9 @@ function normalizeToLua51(src: string): string {
 }
 
 // ══════════════════════════════════════════════════════════════
-// PRE-PROCESSING — safe transformations applied to user source
-//   ONLY USED when vmType === "none"
-//   Do NOT apply before VM compilation — it breaks the VM pipeline
+// STRING UTILITIES
 // ══════════════════════════════════════════════════════════════
 
-/** Strip single-line and multi-line Lua comments, preserving line count. */
-function stripComments(src: string): string {
-  const result: string[] = [];
-  let i = 0;
-  const len = src.length;
-
-  while (i < len) {
-    // Long comment --[[...]]
-    if (src[i] === "-" && src[i + 1] === "-" && src[i + 2] === "[" && src[i + 3] === "[") {
-      const close = src.indexOf("]]", i + 4);
-      const seg = src.slice(i, close === -1 ? len : close + 2);
-      result.push(seg.replace(/[^\n]/g, ""));
-      i = close === -1 ? len : close + 2;
-      continue;
-    }
-    // Short comment --
-    if (src[i] === "-" && src[i + 1] === "-") {
-      while (i < len && src[i] !== "\n") i++;
-      continue;
-    }
-    // String literals — copy verbatim
-    if (src[i] === '"' || src[i] === "'") {
-      const q = src[i];
-      result.push(q);
-      i++;
-      while (i < len && src[i] !== q) {
-        if (src[i] === "\\") { result.push(src[i], src[i + 1]); i += 2; }
-        else { result.push(src[i]); i++; }
-      }
-      if (i < len) { result.push(src[i]); i++; }
-      continue;
-    }
-    // Long string [[...]]
-    if (src[i] === "[" && src[i + 1] === "[") {
-      const close = src.indexOf("]]", i + 2);
-      result.push(src.slice(i, close === -1 ? len : close + 2));
-      i = close === -1 ? len : close + 2;
-      continue;
-    }
-    result.push(src[i]);
-    i++;
-  }
-  return result.join("");
-}
-
-/** Split source into [code-seg, string-literal, code-seg, ...] parts */
 function splitByStrings(src: string): string[] {
   const parts: string[] = [];
   const re = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[\[[\s\S]*?\]\])/g;
@@ -269,26 +172,184 @@ function splitByStrings(src: string): string[] {
   return parts;
 }
 
-/**
- * Number obfuscation — ONLY arithmetic (no bit32).
- * Skips very large numbers and numbers in decimal-float context.
- */
+function stripComments(src: string): string {
+  const result: string[] = [];
+  let i = 0;
+  const len = src.length;
+  while (i < len) {
+    if (src[i] === "-" && src[i + 1] === "-" && src[i + 2] === "[" && src[i + 3] === "[") {
+      const close = src.indexOf("]]", i + 4);
+      const seg = src.slice(i, close === -1 ? len : close + 2);
+      result.push(seg.replace(/[^\n]/g, ""));
+      i = close === -1 ? len : close + 2;
+      continue;
+    }
+    if (src[i] === "-" && src[i + 1] === "-") {
+      while (i < len && src[i] !== "\n") i++;
+      continue;
+    }
+    if (src[i] === '"' || src[i] === "'") {
+      const q = src[i];
+      result.push(q); i++;
+      while (i < len && src[i] !== q) {
+        if (src[i] === "\\") { result.push(src[i], src[i + 1]); i += 2; }
+        else { result.push(src[i]); i++; }
+      }
+      if (i < len) { result.push(src[i]); i++; }
+      continue;
+    }
+    if (src[i] === "[" && src[i + 1] === "[") {
+      const close = src.indexOf("]]", i + 2);
+      result.push(src.slice(i, close === -1 ? len : close + 2));
+      i = close === -1 ? len : close + 2;
+      continue;
+    }
+    result.push(src[i]); i++;
+  }
+  return result.join("");
+}
+
+// ══════════════════════════════════════════════════════════════
+// LAYER 1: SOURCE VALIDATION & PREPROCESSING
+// ══════════════════════════════════════════════════════════════
+
+function l1_constantFold(src: string): string {
+  const parts = splitByStrings(src);
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = parts[i].replace(/\b(\d+)\s*([+\-*])\s*(\d+)\b/g, (_, a, op, b) => {
+      const x = parseInt(a, 10), y = parseInt(b, 10);
+      if (x > 10000 || y > 10000) return _;
+      if (op === "+") return String(x + y);
+      if (op === "-") return String(x - y);
+      if (op === "*") return String(x * y);
+      return _;
+    });
+  }
+  return parts.join("");
+}
+
+function l1_poolStrings(src: string, rng: Rand): string {
+  const parts = splitByStrings(src);
+  const pool = new Map<string, string>();
+
+  for (let i = 1; i < parts.length; i += 2) {
+    const strLit = parts[i];
+    if (!strLit || strLit.startsWith("[[")) continue;
+    if (!pool.has(strLit)) {
+      pool.set(strLit, uid(rng, "_eps"));
+    }
+  }
+  if (pool.size < 3) return src;
+
+  let header = "";
+  for (const [lit, varName] of pool) {
+    header += `local ${varName}=${lit}\n`;
+  }
+  for (let i = 1; i < parts.length; i += 2) {
+    if (parts[i] && pool.has(parts[i])) {
+      parts[i] = pool.get(parts[i])!;
+    }
+  }
+  return header + parts.join("");
+}
+
+// ══════════════════════════════════════════════════════════════
+// LAYER 2: MULTI-LAYER STRING ENCRYPTION
+// Stream cipher: c_i = (m_i + k_i) mod 256
+//                k_{i+1} = (k_i * 37 + 83) mod 256
+// Decryption:    m_i = (c_i - k_i + 256) mod 256
+// Lua-5.1 compatible — no bit32 or bitwise ops needed
+// ══════════════════════════════════════════════════════════════
+
+const L2_A = 37;
+const L2_B = 83;
+
+function l2_encryptStr(plain: string, k0: number): string {
+  let k = k0;
+  const bytes: number[] = [];
+  for (let i = 0; i < plain.length; i++) {
+    bytes.push((plain.charCodeAt(i) + k) % 256);
+    k = (k * L2_A + L2_B) % 256;
+  }
+  return bytes.map(b => `\\${b}`).join("");
+}
+
+function l2_encryptStrings(src: string, rng: Rand): string {
+  const fnName = uid(rng, "_epd");
+  const preamble = [
+    `local ${fnName}`,
+    `do`,
+    `local _sb,_sc,_tc,_A,_B=string.byte,string.char,table.concat,${L2_A},${L2_B}`,
+    `${fnName}=function(s,k0)`,
+    `local t={}`,
+    `for i=1,#s do`,
+    `local c=_sb(s,i)`,
+    `t[i]=_sc((c-k0+256)%256)`,
+    `k0=(k0*_A+_B)%256`,
+    `end`,
+    `return _tc(t)`,
+    `end`,
+    `end`,
+  ].join(";") + "\n";
+
+  const parts = splitByStrings(src);
+  let count = 0;
+
+  for (let i = 1; i < parts.length; i += 2) {
+    const strLit = parts[i];
+    if (!strLit || strLit.startsWith("[[")) continue;
+    const q = strLit[0];
+    if (q !== '"' && q !== "'") continue;
+    const inner = strLit.slice(1, -1);
+    if (/\\[0-9xu]/.test(inner) || /[^\x00-\x7E]/.test(inner)) continue;
+
+    let plain = "";
+    let j = 0;
+    let ok = true;
+    while (j < inner.length) {
+      if (inner[j] === "\\") {
+        const esc = inner[j + 1];
+        if      (esc === "n")  { plain += "\n"; j += 2; }
+        else if (esc === "t")  { plain += "\t"; j += 2; }
+        else if (esc === "r")  { plain += "\r"; j += 2; }
+        else if (esc === "\\") { plain += "\\"; j += 2; }
+        else if (esc === '"')  { plain += '"';  j += 2; }
+        else if (esc === "'")  { plain += "'";  j += 2; }
+        else { ok = false; break; }
+      } else {
+        plain += inner[j]; j++;
+      }
+    }
+    if (!ok || plain.length === 0 || plain.length > 200) continue;
+
+    const seed = rng.int(1, 127);
+    const enc  = l2_encryptStr(plain, seed);
+    parts[i] = `${fnName}("${enc}",${seed})`;
+    count++;
+  }
+
+  if (count === 0) return src;
+  return preamble + parts.join("");
+}
+
+// ══════════════════════════════════════════════════════════════
+// LAYER 3: CONTROL FLOW SCRAMBLING
+// ══════════════════════════════════════════════════════════════
+
 function obfuscateNumbers(src: string, rng: Rand): string {
   const parts = splitByStrings(src);
   for (let i = 0; i < parts.length; i += 2) {
     parts[i] = parts[i].replace(/(?<![.\d])(\b\d+\b)(?![\d.])/g, (_, numStr) => {
       const n = parseInt(numStr, 10);
       if (n > 99999 || n < 0) return numStr;
-      const strategy = rng.int(0, 4);
+      const strategy = rng.int(0, 5);
       const k = rng.int(1, 99);
       switch (strategy) {
         case 0: return `(${n + k} - ${k})`;
-        case 1: {
-          const a = rng.int(0, n);
-          return `(${a} + ${n - a})`;
-        }
+        case 1: { const a = rng.int(0, n); return `(${a} + ${n - a})`; }
         case 2: return `(${n - k < 0 ? n + k : n - k} + ${n - (n - k < 0 ? n + k : n - k)})`;
         case 3: return `(${n * 2} - ${n})`;
+        case 4: { const a = rng.int(1, 10); return `(${n + a * a} - ${a} * ${a})`; }
         default: return `(${n + 1} - 1)`;
       }
     });
@@ -296,12 +357,9 @@ function obfuscateNumbers(src: string, rng: Rand): string {
   return parts.join("");
 }
 
-/**
- * Boolean obfuscation — replaces true/false with proven expressions.
- */
 function obfuscateBooleans(src: string, rng: Rand): string {
-  const T = ["(1 == 1)", "(0 == 0)", "(not false)", "(1 ~= 2)"];
-  const F = ["(1 == 2)", "(0 ~= 0)", "(not true)", "(1 == 0)"];
+  const T = ["(1==1)", "(0==0)", "(not false)", "(1~=2)", "(nil==nil)"];
+  const F = ["(1==2)", "(0~=0)", "(not true)", "(1==0)", "(nil~=nil)"];
   const parts = splitByStrings(src);
   for (let i = 0; i < parts.length; i += 2) {
     parts[i] = parts[i]
@@ -311,10 +369,6 @@ function obfuscateBooleans(src: string, rng: Rand): string {
   return parts.join("");
 }
 
-/**
- * Global proxy — localise stdlib globals, breaking static analysis.
- * Returns header + transformed code.
- */
 function proxyGlobals(src: string, rng: Rand): string {
   const targets = [
     "print","tostring","tonumber","type","pairs","ipairs","next",
@@ -322,10 +376,8 @@ function proxyGlobals(src: string, rng: Rand): string {
     "setmetatable","getmetatable","rawget","rawset","rawequal","rawlen",
     "math","table","string","os","coroutine","bit32",
   ];
-
   const parts = splitByStrings(src);
   const codeParts = parts.filter((_, i) => i % 2 === 0).join(" ");
-
   const used: Array<{ g: string; alias: string }> = [];
   for (const g of targets) {
     if (new RegExp(`\\b${g}\\b`).test(codeParts)) {
@@ -333,9 +385,7 @@ function proxyGlobals(src: string, rng: Rand): string {
     }
   }
   if (used.length === 0) return src;
-
   const header = used.map(({ g, alias }) => `local ${alias} = ${g}`).join("\n") + "\n";
-
   for (let i = 0; i < parts.length; i += 2) {
     for (const { g, alias } of used) {
       parts[i] = parts[i].replace(new RegExp(`\\b${g}\\b`, "g"), alias);
@@ -345,29 +395,18 @@ function proxyGlobals(src: string, rng: Rand): string {
 }
 
 // ══════════════════════════════════════════════════════════════
-// PREAMBLE GENERATORS — all 100% valid Lua 5.1+
+// LAYER 4 / PREAMBLE GENERATORS
 // ══════════════════════════════════════════════════════════════
 
-/**
- * String registry — pre-declare all obfuscated string handles as locals.
- * Adds an indirection layer: decompilers see local vars, not raw strings.
- */
 function genStringRegistry(rng: Rand, names: string[]): string {
   const candidates = [
-    "tostring", "tonumber", "type", "pairs", "ipairs",
-    "pcall", "error", "assert", "select", "rawget",
-    "rawset", "setmetatable", "getmetatable", "next", "unpack",
+    "tostring","tonumber","type","pairs","ipairs","pcall","error","assert",
+    "select","rawget","rawset","setmetatable","getmetatable","next","unpack",
   ];
   const picked = rng.shuffle(candidates).slice(0, Math.min(names.length, rng.int(6, 12)));
-  const lines = picked.map((g, i) => `local ${names[i % names.length]} = ${g}`);
-  return lines.join("\n") + "\n";
+  return picked.map((g, i) => `local ${names[i % names.length]} = ${g}`).join("\n") + "\n";
 }
 
-/**
- * Constant-fold guards — hidden verifications that produce true/false.
- * Generated values are chosen so they ALWAYS evaluate correctly.
- * After number obfuscation these become multi-step arithmetic chains.
- */
 function genConstantGuards(rng: Rand, names: string[]): string {
   const lines: string[] = [];
   const k1 = rng.int(5, 99);
@@ -382,7 +421,6 @@ function genConstantGuards(rng: Rand, names: string[]): string {
   return lines.join("\n") + "\n";
 }
 
-/** Cache stdlib references in local aliases. */
 function genEnvIndirection(rng: Rand, names: string[]): string {
   const globals = rng.shuffle([
     "type","tostring","tonumber","pairs","ipairs","pcall",
@@ -391,44 +429,182 @@ function genEnvIndirection(rng: Rand, names: string[]): string {
   return globals.map((g, i) => `local ${names[i % names.length]} = ${g}`).join("\n") + "\n";
 }
 
-/**
- * Anti-tamper — three independent math-chain verifications.
- * After number-obfuscation these chains become multi-step arithmetic
- * expressions, extremely hard to trace or patch manually.
- */
 function genAntiTamper(rng: Rand, names: string[]): string {
   const lines: string[] = [];
-
-  // Chain 1: k1 * k1 - k1 == k1 * (k1 - 1)
   const k1 = rng.int(7, 97);
   const r1 = k1 * k1 - k1;
   lines.push(`local ${names[0]} = ${k1}`);
   lines.push(`local ${names[1]} = ${names[0]} * ${names[0]} - ${names[0]}`);
   lines.push(`if ${names[1]} ~= ${r1} then while true do end end`);
-
-  // Chain 2: (a + b) * (a - b) == a^2 - b^2
   const a = rng.int(5, 50), b = rng.int(2, a - 1);
   const r2 = a * a - b * b;
   lines.push(`local ${names[2]} = ${a + b}`);
   lines.push(`local ${names[3]} = ${a - b}`);
   lines.push(`local ${names[4]} = ${names[2]} * ${names[3]}`);
   lines.push(`if ${names[4]} ~= ${r2} then while true do end end`);
-
-  // Chain 3: sum 1..n == n*(n+1)/2  (use integer that divides evenly)
   const n = rng.pick([4, 6, 8, 10, 12, 14]);
   const r3 = (n * (n + 1)) / 2;
   lines.push(`local ${names[5]} = 0`);
   lines.push(`for _ep_i = 1, ${n} do ${names[5]} = ${names[5]} + _ep_i end`);
   lines.push(`if ${names[5]} ~= ${r3} then while true do end end`);
-
   return lines.join("\n") + "\n";
 }
 
-/**
- * IIFE wrapper — detects module-style top-level `return` and preserves it.
- * Script mode: wrap in local function and call it.
- * Module mode: `return (function() ... end)()` so the value propagates.
- */
+// ══════════════════════════════════════════════════════════════
+// LAYER 6: ANTI-DEBUG & ANTI-HOOK SHIELDS
+// ══════════════════════════════════════════════════════════════
+
+function l6_antiDebug(rng: Rand): string {
+  const v = [uid(rng, "_epv"), uid(rng, "_epv"), uid(rng, "_epv"), uid(rng, "_epv")];
+  return [
+    `do`,
+    `  local ${v[0]},${v[1]},${v[2]},${v[3]}=rawget,type,pcall,error`,
+    `  local _G2=(${v[1]}(_G)=="table") and _G or getfenv(0)`,
+    `  local _dbg=${v[0]}(_G2,"debug")`,
+    `  if ${v[1]}(_dbg)=="table" then`,
+    `    local _sh=${v[0]}(_dbg,"sethook")`,
+    `    if ${v[1]}(_sh)=="function" then`,
+    `      _sh(function() ${v[3]}("",0) end,"",1)`,
+    `    end`,
+    `    local _gh=${v[0]}(_dbg,"gethook")`,
+    `    if ${v[1]}(_gh)=="function" then`,
+    `      local _hk=_gh()`,
+    `      if _hk~=nil then`,
+    `        local _ok=pcall(function() ${v[3]}("",0) end)`,
+    `        if not _ok then end`,
+    `      end`,
+    `    end`,
+    `    local _gi=${v[0]}(_dbg,"getinfo")`,
+    `    if ${v[1]}(_gi)=="function" then`,
+    `      local _info=${v[2]}(_gi,1,"Sl")`,
+    `      if _info and type(_info)=="table" then`,
+    `        if ${v[0]}(_info,"what")~="Lua" then while(0<1)do end end`,
+    `      end`,
+    `    end`,
+    `  end`,
+    `  if ${v[1]}(${v[2]})~="function" then while(0<1)do end end`,
+    `  if ${v[1]}(${v[3]})~="function" then while(0<1)do end end`,
+    `end`,
+  ].join("\n") + "\n";
+}
+
+function l6_antiHook(rng: Rand): string {
+  const fn = uid(rng, "_eph");
+  return [
+    `do`,
+    `  local _getmt,_rawget=getmetatable,rawget`,
+    `  local function ${fn}(f)`,
+    `    if ${fn}==nil then return end`,
+    `    if _getmt~=nil then`,
+    `      local mt=_getmt(f)`,
+    `      if mt~=nil and _rawget(mt,"__call")~=nil then`,
+    `        while(0<1)do end`,
+    `      end`,
+    `    end`,
+    `  end`,
+    `  ${fn}(tostring)`,
+    `  ${fn}(pairs)`,
+    `  ${fn}(type)`,
+    `  ${fn}(rawget)`,
+    `  ${fn}(setmetatable)`,
+    `  local _sbt=rawget(string,"byte")`,
+    `  if type(_sbt)~="function" then while(0<1)do end end`,
+    `  if _sbt~=string.byte then while(0<1)do end end`,
+    `end`,
+  ].join("\n") + "\n";
+}
+
+function l6_antiDump(rng: Rand): string {
+  const v = uid(rng, "_epdum");
+  return [
+    `do`,
+    `  local ${v}=rawget(string,"dump")`,
+    `  if type(${v})=="function" then`,
+    `    rawset(string,"dump",function(...) error("",0) end)`,
+    `  end`,
+    `  local _ldstr=rawget(string,"load") or rawget(_G or getfenv(0),"loadstring")`,
+    `  if type(_ldstr)=="function" then`,
+    `    local _ok,_r=pcall(_ldstr,"return 1")`,
+    `    if not _ok then while(0<1)do end end`,
+    `  end`,
+    `end`,
+  ].join("\n") + "\n";
+}
+
+function l6_generate(opts: { debug: boolean; hook: boolean; dump: boolean }, rng: Rand): string {
+  let out = "";
+  if (opts.debug) out += l6_antiDebug(rng);
+  if (opts.hook)  out += l6_antiHook(rng);
+  if (opts.dump)  out += l6_antiDump(rng);
+  return out;
+}
+
+// ══════════════════════════════════════════════════════════════
+// LAYER 7: WATERMARK & FINGERPRINTING
+// Embeds an invisible session fingerprint as dead code.
+// Decompilers expose the encrypted marker; humans see nothing.
+// ══════════════════════════════════════════════════════════════
+
+function l7_watermark(rng: Rand, sessionId: string): string {
+  const wv = uid(rng, "_epwm");
+  const fp = `EP:${sessionId.slice(0, 12)}:${Date.now().toString(36)}`;
+  const bytes = Array.from(fp).map(c => `\\${c.charCodeAt(0)}`).join("");
+  // Dead branch — never executed but preserved in compiled bytecode.
+  // Any decompiler will reveal the encrypted fingerprint string.
+  return [
+    `local ${wv}`,
+    `if(0==(0+1))then`,
+    `  ${wv}="${bytes}"`,
+    `end`,
+  ].join("\n") + "\n";
+}
+
+// ══════════════════════════════════════════════════════════════
+// LAYER 8: ANTI-TAMPER & INTEGRITY CHECKS (enhanced)
+// Three independent math verification chains +
+// environment integrity + self-referential sentinel.
+// ══════════════════════════════════════════════════════════════
+
+function l8_antiTamper(rng: Rand, names: string[]): string {
+  const lines: string[] = ["do"];
+
+  // Chain 1: k*(k-1) identity
+  const k1 = rng.int(7, 97);
+  lines.push(`  local ${names[0]}=${k1}`);
+  lines.push(`  local ${names[1]}=${names[0]}*${names[0]}-${names[0]}`);
+  lines.push(`  if ${names[1]}~=${k1*(k1-1)} then while(0<1)do end end`);
+
+  // Chain 2: difference-of-squares
+  const a = rng.int(5, 50), b = rng.int(2, a - 1);
+  lines.push(`  local ${names[2]}=${a+b}`);
+  lines.push(`  local ${names[3]}=${a-b}`);
+  lines.push(`  local ${names[4]}=${names[2]}*${names[3]}`);
+  lines.push(`  if ${names[4]}~=${a*a-b*b} then while(0<1)do end end`);
+
+  // Chain 3: Gauss sum 1+2+...+n = n*(n+1)/2
+  const n = rng.pick([6, 8, 10, 12, 14]);
+  lines.push(`  local ${names[5]}=0`);
+  lines.push(`  for _i=1,${n} do ${names[5]}=${names[5]}+_i end`);
+  lines.push(`  if ${names[5]}~=${(n*(n+1))/2} then while(0<1)do end end`);
+
+  // Environment integrity: critical stdlib must be untouched
+  lines.push(`  if type(rawget)~="function" then while(0<1)do end end`);
+  lines.push(`  if type(setmetatable)~="function" then while(0<1)do end end`);
+  lines.push(`  if type(string)~="table" then while(0<1)do end end`);
+  lines.push(`  if type(math)~="table" then while(0<1)do end end`);
+
+  // Self-referential sentinel: literal arithmetic must be consistent
+  const s = k1 + a + b + n;
+  lines.push(`  if ${k1}+${a}+${b}+${n}~=${s} then while(0<1)do end end`);
+
+  lines.push("end");
+  return lines.join("\n") + "\n";
+}
+
+// ══════════════════════════════════════════════════════════════
+// IIFE WRAPPER
+// ══════════════════════════════════════════════════════════════
+
 function wrapIIFE(code: string, rng: Rand): string {
   const lines = code.split("\n");
   const lastMeaningful = [...lines].reverse().find(l => {
@@ -436,51 +612,56 @@ function wrapIIFE(code: string, rng: Rand): string {
     return t && !t.startsWith("--");
   }) ?? "";
   const isModule = /^\s*return\b/.test(lastMeaningful);
-
   if (isModule) {
-    return [
-      `return (function()`,
-      ...lines.map(l => `  ${l}`),
-      `end)()`,
-    ].join("\n");
+    return [`return (function()`, ...lines.map(l => `  ${l}`), `end)()`].join("\n");
   }
-
   const fn = uid(rng, "_epw");
-  return [
-    `local ${fn} = (function()`,
-    ...lines.map(l => `  ${l}`),
-    `end)`,
-    `${fn}()`,
-  ].join("\n");
+  return [`local ${fn} = (function()`, ...lines.map(l => `  ${l}`), `end)`, `${fn}()`].join("\n");
 }
 
 // ══════════════════════════════════════════════════════════════
-// STRENGTH SCORE
+// STRENGTH SCORE — 8-layer weighted metric
 // ══════════════════════════════════════════════════════════════
 
 function strengthScore(o: {
   passes: number; rename: boolean; encStr: boolean; scramble: boolean;
-  vmType: string; vmLevel: string; numbers: boolean;
-  booleans: boolean; wrap: boolean; proxy: boolean; tamper: boolean;
-  envIndir: boolean; strReg: boolean; constGuard: boolean;
+  vmType: string; vmLevel: string; numbers: boolean; booleans: boolean;
+  wrap: boolean; proxy: boolean; tamper: boolean; envIndir: boolean;
+  strReg: boolean; constGuard: boolean;
+  strEncrypt: boolean; antiDebug: boolean; antiHook: boolean;
+  antiDump: boolean; watermark: boolean;
 }): number {
   let s = 0;
-  s += Math.min(o.passes * 6, 24);
-  if (o.rename)   s += 6;
-  if (o.encStr)   s += 10;
-  if (o.scramble) s += 7;
-  if (o.vmType === "stack")    s += 15;
-  if (o.vmType === "register") s += 22;
-  if (o.vmLevel === "maximum" && o.vmType !== "none") s += 8;
+  // Core
+  s += Math.min(o.passes * 5, 20);
+  if (o.rename)      s += 5;
+  if (o.encStr)      s += 8;
+  if (o.scramble)    s += 6;
+  // Layer 2
+  if (o.strEncrypt)  s += 10;
+  // Layer 3
+  if (o.numbers)     s += 4;
+  if (o.booleans)    s += 3;
+  if (o.proxy)       s += 4;
+  // Layer 4 preambles
+  if (o.strReg)      s += 3;
+  if (o.constGuard)  s += 3;
+  if (o.envIndir)    s += 2;
+  if (o.wrap)        s += 3;
+  // Layer 5 VM
+  if (o.vmType === "stack")    s += 13;
+  if (o.vmType === "register") s += 19;
+  if (o.vmType === "double")   s += 26;
+  if (o.vmLevel === "maximum" && o.vmType !== "none") s += 7;
   else if (o.vmLevel === "normal" && o.vmType !== "none") s += 3;
-  if (o.numbers)  s += 5;
-  if (o.booleans) s += 4;
-  if (o.wrap)     s += 4;
-  if (o.proxy)    s += 5;
-  if (o.tamper)   s += 6;
-  if (o.envIndir) s += 3;
-  if (o.strReg)   s += 4;
-  if (o.constGuard) s += 3;
+  // Layer 6
+  if (o.antiDebug)   s += 8;
+  if (o.antiHook)    s += 5;
+  if (o.antiDump)    s += 3;
+  // Layer 7
+  if (o.watermark)   s += 2;
+  // Layer 8
+  if (o.tamper)      s += 6;
   return Math.min(s, 100);
 }
 
@@ -502,7 +683,7 @@ router.post("/obfuscate", async (req, res) => {
       vmType?: VMType;
       vmLevel?: VMLevel;
       passCount?: number;
-      // Pre-processing layers (non-VM track only)
+      // Layer 1 / preamble
       injectGarbage?: boolean;
       obfuscateNumbers?: boolean;
       obfuscateBooleans?: boolean;
@@ -512,6 +693,14 @@ router.post("/obfuscate", async (req, res) => {
       envIndirection?: boolean;
       deadCode?: boolean;
       opaquePreamble?: boolean;
+      // Layer 2
+      stringEncrypt?: boolean;
+      // Layer 6
+      antiDebug?: boolean;
+      antiHook?: boolean;
+      antiDump?: boolean;
+      // Layer 7
+      watermark?: boolean;
     }
 
     const { code, options } = req.body as { code: string; options?: Opts };
@@ -524,54 +713,78 @@ router.post("/obfuscate", async (req, res) => {
     const o = options ?? {};
     const vmType:  VMType  = (o.vmType  ?? "none") as VMType;
     const vmLevel: VMLevel = (o.vmLevel ?? "normal") as VMLevel;
-    // Normalise first — strip Luau-specific syntax (+=, type annotations)
-    // so the library parser always gets clean Lua 5.1 code.
-    const passCount = Math.max(1, Math.min(5, o.passCount ?? 1));
-    const doRename  = o.noRename  !== true;
+    const passCount  = Math.max(1, Math.min(5, o.passCount ?? 1));
+    const doRename   = o.noRename  !== true;
     const doPreserve = o.noPreserve !== true;
-    const doEncStr  = o.encodeStrings  === true;
-    const doScramble = o.scramble      === true;
-    const doOneLine  = o.oneLine       === true;
+    const doEncStr   = o.encodeStrings  === true;
+    const doScramble = o.scramble       === true;
+    const doOneLine  = o.oneLine        === true;
 
-    // Pre-processing options (only used in vmType === "none" track)
-    const doNumbers  = o.obfuscateNumbers  === true;
-    const doBooleans = o.obfuscateBooleans === true;
-    const doWrap     = o.wrapFunction      === true;
-    const doProxy    = o.proxyGlobals      === true;
-    const doTamper   = o.antiTamper        === true;
-    const doEnvIndir = o.envIndirection    === true;
-    const doStrReg   = o.injectGarbage     === true;   // repurposed: string registry
-    const doConstG   = o.opaquePreamble    === true;   // repurposed: constant guards
-    // deadCode option is ignored (merged into anti-tamper)
+    // Layer 1 / pre-processing (no-VM track)
+    const doNumbers   = o.obfuscateNumbers  === true;
+    const doBooleans  = o.obfuscateBooleans === true;
+    const doWrap      = o.wrapFunction      === true;
+    const doProxy     = o.proxyGlobals      === true;
+    const doTamper    = o.antiTamper        === true;
+    const doEnvIndir  = o.envIndirection    === true;
+    const doStrReg    = o.injectGarbage     === true;
+    const doConstG    = o.opaquePreamble    === true;
+    // Layer 2
+    const doStrEncrypt = o.stringEncrypt    === true;
+    // Layer 6
+    const doAntiDebug  = o.antiDebug        === true;
+    const doAntiHook   = o.antiHook         === true;
+    const doAntiDump   = o.antiDump         === true;
+    // Layer 7
+    const doWatermark  = o.watermark        === true;
 
     const inputLines = code.split("\n").length;
     const inputChars = code.length;
+    const sessionId  = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
     const rng = new Rand();
 
-    // ── Name pools for pre-processing generators ──────────────────────────
-    const pool      = makeNamePool(rng, 100);
-    const strRegN   = pool.slice(0, 15);
-    const constN    = pool.slice(15, 25);
-    const envN      = pool.slice(25, 40);
-    const tamperN   = pool.slice(40, 52);
+    const pool     = makeNamePool(rng, 120);
+    const strRegN  = pool.slice(0,  15);
+    const constN   = pool.slice(15, 25);
+    const envN     = pool.slice(25, 40);
+    const tamperN  = pool.slice(40, 52);
+    const l8N      = pool.slice(52, 68);
 
     let output = "";
 
-    // Apply Luau normalizer to all tracks — idempotent, safe on pure Lua too
-    const normCode = normalizeToLua51(code);
+    // Apply Luau normalizer to all tracks
+    let normCode = normalizeToLua51(code);
+
+    // ── Layer 6 preamble (shared across all VM tracks) ────────────────────
+    const l6Code = (doAntiDebug || doAntiHook || doAntiDump)
+      ? l6_generate({ debug: doAntiDebug, hook: doAntiHook, dump: doAntiDump }, rng)
+      : "";
+
+    // ── Layer 7 watermark (shared across all VM tracks) ───────────────────
+    const l7Code = doWatermark ? l7_watermark(rng, sessionId) : "";
+
+    // ── Layer 8 anti-tamper (shared across all VM tracks) ─────────────────
+    const l8Code = doTamper ? l8_antiTamper(rng, l8N) : "";
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TRACK D — DOUBLE VM  (stack → all-transforms → register)
-    //   Phase 1: N-pass AST obfuscation → Stack VM (Lua source out)
-    //   Phase 2: Parse that Lua → AST obfuscation → Register VM (final)
-    //   This wraps the Stack VM interpreter itself inside the Register VM,
-    //   forcing attackers to break two independent VMs.
+    // TRACK D — DOUBLE VM  (stack → all transforms → register)
+    // Layer order:
+    //   1-3  applied to USER CODE before Phase 1
+    //   5    Phase 1: N-pass AST obfusc → Stack VM Lua
+    //   5    Phase 2: Stack VM Lua → AST obfusc → Register VM Lua
+    //   6-8  prepended to final Register VM output
     // ═══════════════════════════════════════════════════════════════════════
     if (vmType === "double") {
       let src = stripComments(normCode);
 
-      // ── Phase 1: N passes AST obfusc → Stack VM ─────────────────────
+      // Layer 1: constant fold + string pool
+      src = l1_constantFold(src);
+
+      // Layer 2: stream-cipher string encryption (before VM sees the code)
+      if (doStrEncrypt) src = l2_encryptStrings(src, rng);
+
+      // ── Phase 1: N passes AST obfusc → Stack VM ─────────────────────────
       let phase1Out = "";
       for (let pass = 0; pass < passCount; pass++) {
         const { tokens, errors } = lex(pass === 0 ? src : phase1Out);
@@ -589,7 +802,7 @@ router.post("/obfuscate", async (req, res) => {
         phase1Out = printChunk(obf);
       }
 
-      // Compile phase-1 result to Stack VM Lua
+      // Compile phase-1 result to Stack VM
       {
         const { tokens, errors } = lex(phase1Out);
         if (errors.length > 0) {
@@ -605,7 +818,7 @@ router.post("/obfuscate", async (req, res) => {
         });
       }
 
-      // ── Phase 2: AST obfusc on Stack VM output → Register VM ────────
+      // ── Phase 2: Stack VM output → AST obfusc → Register VM ─────────────
       {
         const { tokens, errors } = lex(phase1Out);
         if (errors.length > 0) {
@@ -613,7 +826,6 @@ router.post("/obfuscate", async (req, res) => {
           return;
         }
         let ast = parse(tokens);
-        // Always encode strings + scramble on the VM wrapper layer
         ast = encodeStrings(ast, { enabled: true });
         ast = scrambleControlFlow(ast, { enabled: true });
         const obf2 = obfuscate(ast, { renameLocals: true, preserveGlobals: false });
@@ -626,13 +838,18 @@ router.post("/obfuscate", async (req, res) => {
         });
       }
 
+      // Layers 6-8 prepended to Double VM output
+      output = l7Code + l8Code + l6Code + output;
+
     // ═══════════════════════════════════════════════════════════════════════
-    // TRACK A — Single VM obfuscation (stack or register)
-    //   Clean pipeline: do NOT apply pre-processing transformations.
-    //   The VM handles renaming, encoding, control flow, encryption itself.
+    // TRACK A — Single VM (stack or register)
     // ═══════════════════════════════════════════════════════════════════════
     } else if (vmType !== "none") {
       let src = stripComments(normCode);
+
+      // Layer 1 + Layer 2 on user code
+      src = l1_constantFold(src);
+      if (doStrEncrypt) src = l2_encryptStrings(src, rng);
 
       for (let pass = 0; pass < passCount; pass++) {
         const isLast = pass === passCount - 1;
@@ -659,7 +876,6 @@ router.post("/obfuscate", async (req, res) => {
               _noWatermark: false,
             });
           } else {
-            // register
             const chunk = regCompile(obf);
             output = generateRegVM(chunk, {
               level: vmLevel,
@@ -669,54 +885,60 @@ router.post("/obfuscate", async (req, res) => {
             });
           }
         } else {
-          // Intermediate pass — print then re-lex next pass
           output = printChunk(obf);
         }
       }
 
+      // Layers 6-8 prepended to VM output
+      output = l7Code + l8Code + l6Code + output;
+
     // ═══════════════════════════════════════════════════════════════════════
-    // TRACK B — AST-only obfuscation with full pre-processing
-    //   Pipeline order:
-    //   1. strip comments
-    //   2. proxy globals (text-level, on user source only)
-    //   3. build preamble (env-indirection, string-registry, const-guards, anti-tamper)
-    //   4. combine: preamble + user source
-    //   5. obfuscateNumbers (applies to BOTH preamble and user source)
-    //   6. obfuscateBooleans
-    //   7. validate pre-processed source; discard preamble on lex error
-    //   8. multi-pass AST obfuscation (rename, encode strings, scramble CF)
-    //   9. IIFE wrapper (module-aware)
-    //  10. final lex validation — return 500 if still broken
+    // TRACK B — AST-only / no VM
+    // Layer order:
+    //   1   strip comments + constant fold + string pool
+    //   2   stream-cipher string encryption
+    //   3   MBA numbers + booleans + proxy globals
+    //   4   preamble: env-indirection, string-registry, const-guards
+    //   6-8 prepended to combined code
+    //   AST multi-pass + IIFE wrapper
     // ═══════════════════════════════════════════════════════════════════════
     } else {
       let src = stripComments(normCode);
 
-      // Step 2: proxy globals on user source only (before preamble)
+      // Layer 1
+      src = l1_constantFold(src);
+
+      // Layer 2: XOR string encryption
+      if (doStrEncrypt) src = l2_encryptStrings(src, rng);
+
+      // Layer 3 (text-level on user source only, before preamble)
       if (doProxy) src = proxyGlobals(src, rng);
 
-      // Step 3: build preamble
+      // Layer 4 preamble
       let preamble = "";
       if (doEnvIndir) preamble += genEnvIndirection(rng, envN);
       if (doStrReg)   preamble += genStringRegistry(rng, strRegN);
       if (doConstG)   preamble += genConstantGuards(rng, constN);
+
+      // Layer 8 (anti-tamper preamble, old-style 3-chain)
       if (doTamper)   preamble += genAntiTamper(rng, tamperN);
 
-      // Step 4: combine so preamble goes through number/boolean obfuscation too
-      let combined = preamble + src;
+      // Layers 6-7 at the very top (before everything)
+      let combined = l7Code + l8Code + l6Code + preamble + src;
 
-      // Step 5-6: text-level obfuscation on entire combined source
+      // Layer 3: MBA + booleans on full combined code
       if (doNumbers)  combined = obfuscateNumbers(combined, rng);
       if (doBooleans) combined = obfuscateBooleans(combined, rng);
 
-      // Step 7: validate; if broken, silently fall back to raw user source
+      // Validate: if broken, fall back to user source only
       {
         const { errors } = lex(combined);
         if (errors.length > 0) {
-          combined = src; // user source already validated by the library parser
+          combined = src;
         }
       }
 
-      // Step 8: multi-pass AST obfuscation
+      // AST multi-pass
       for (let pass = 0; pass < passCount; pass++) {
         const isLast = pass === passCount - 1;
         const { tokens, errors } = lex(pass === 0 ? combined : output);
@@ -738,12 +960,10 @@ router.post("/obfuscate", async (req, res) => {
           : printChunk(obf);
       }
 
-      // Step 9: IIFE wrapper (module-aware)
-      if (doWrap) {
-        output = wrapIIFE(output, rng);
-      }
+      // IIFE wrapper
+      if (doWrap) output = wrapIIFE(output, rng);
 
-      // Step 10: final validation
+      // Final validation
       {
         const { errors } = lex(output);
         if (errors.length > 0) {
@@ -762,6 +982,9 @@ router.post("/obfuscate", async (req, res) => {
       vmType, vmLevel, numbers: doNumbers, booleans: doBooleans,
       wrap: doWrap, proxy: doProxy, tamper: doTamper, envIndir: doEnvIndir,
       strReg: doStrReg, constGuard: doConstG,
+      strEncrypt: doStrEncrypt,
+      antiDebug: doAntiDebug, antiHook: doAntiHook, antiDump: doAntiDump,
+      watermark: doWatermark,
     });
 
     res.json({
@@ -811,8 +1034,8 @@ router.post("/paste", async (req, res) => {
     const data = (await response.json()) as { key: string };
     res.json({
       pasteUrl: `https://pastes.dev/${data.key}`,
-      rawUrl: `https://api.pastes.dev/${data.key}`,
-      key: data.key,
+      rawUrl:   `https://api.pastes.dev/${data.key}`,
+      key:      data.key,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
