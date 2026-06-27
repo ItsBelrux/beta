@@ -230,7 +230,7 @@ export default function Obfuscator() {
         multiChainTamper: multiChain, integrityCheck: integrity, saltedChains: salted,
         bootVerification: bootVerify, selfHashCheck: selfHash, envSeal, crcVerify,
       };
-      const result = await obfuscateCode({ code, options: opts });
+      const result = await obfuscateCode({ data: { code, options: opts } });
       setOutput(result.output);
       setStats(result.stats);
     } catch (e: unknown) {
