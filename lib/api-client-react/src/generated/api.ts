@@ -59,7 +59,7 @@ export const getObfuscateCodeUrl = () => {
 
 
 
-  return `/api/api/obfuscate`
+  return `/api/obfuscate`
 }
 
 export const obfuscateCode = async (obfuscateRequest: ObfuscateRequest, options?: RequestInit): Promise<ObfuscateResponse> => {
@@ -123,7 +123,7 @@ export const getUploadPasteUrl = () => {
 
 
 
-  return `/api/api/paste`
+  return `/api/paste`
 }
 
 export const uploadPaste = async (pasteRequest: PasteRequest, options?: RequestInit): Promise<PasteResponse> => {
@@ -187,7 +187,7 @@ export const getGetHealthUrl = () => {
 
 
 
-  return `/api/api/health`
+  return `/api/health`
 }
 
 export const getHealth = async ( options?: RequestInit): Promise<HealthResponse> => {
@@ -207,7 +207,7 @@ export const getHealth = async ( options?: RequestInit): Promise<HealthResponse>
 
 export const getGetHealthQueryKey = () => {
     return [
-    `/api/api/health`
+    `/api/health`
     ] as const;
     }
 
